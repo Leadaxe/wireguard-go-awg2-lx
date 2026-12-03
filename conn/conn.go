@@ -61,6 +61,17 @@ type Bind interface {
 	SetReservedForEndpoint(destination netip.AddrPort, reserved [3]byte)
 }
 
+// lx: sing-box-lx SPEC 026 — VerbatimSender is implemented by a Bind that
+// stamps the per-endpoint "reserved" bytes (Cloudflare WARP) into what it
+// sends. Send stamps bytes 1-3 of every datagram, which is right for a
+// WireGuard message and wrong for anything else: the AmneziaWG decoys (i1-i5)
+// and junk (Jc) are not WireGuard messages, and a decoy that imitates another
+// protocol loses its meaning with three bytes replaced. SendVerbatim sends the
+// datagrams as they are.
+type VerbatimSender interface {
+	SendVerbatim(bufs [][]byte, ep Endpoint, offset int) error
+}
+
 // BindSocketToInterface is implemented by Bind objects that support being
 // tied to a single network interface. Used by wireguard-windows.
 type BindSocketToInterface interface {

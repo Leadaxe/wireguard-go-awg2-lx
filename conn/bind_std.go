@@ -490,8 +490,19 @@ func (e ErrUDPGSODisabled) Unwrap() error {
 }
 
 func (s *StdNetBind) Send(bufs [][]byte, endpoint Endpoint, offset int) error {
+	return s.sendStamped(bufs, endpoint, offset, true)
+}
+
+// lx: sing-box-lx SPEC 026 — see VerbatimSender.
+func (s *StdNetBind) SendVerbatim(bufs [][]byte, endpoint Endpoint, offset int) error {
+	return s.sendStamped(bufs, endpoint, offset, false)
+}
+
+var _ VerbatimSender = (*StdNetBind)(nil)
+
+func (s *StdNetBind) sendStamped(bufs [][]byte, endpoint Endpoint, offset int, stampReserved bool) error {
 	for len(bufs) > IdealBatchSize {
-		err := s.Send(bufs[:IdealBatchSize], endpoint, offset)
+		err := s.sendStamped(bufs[:IdealBatchSize], endpoint, offset, stampReserved)
 		if err != nil {
 			return err
 		}
@@ -542,7 +553,7 @@ func (s *StdNetBind) Send(bufs [][]byte, endpoint Endpoint, offset int) error {
 	s.reservedAccess.RLock()
 	reserved, reservedLoaded := s.reservedForEndpoint[standardEndpoint.AddrPort]
 	s.reservedAccess.RUnlock()
-	if reservedLoaded {
+	if reservedLoaded && stampReserved {
 		for _, buf := range bufs {
 			if len(buf) > offset+3 {
 				copy(buf[offset+1:offset+4], reserved[:])

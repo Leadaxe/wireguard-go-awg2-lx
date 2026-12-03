@@ -534,6 +534,17 @@ func (bind *afWinRingBind) Send(buf []byte, nend *WinRingEndpoint, isOpen *atomi
 }
 
 func (bind *WinRingBind) Send(bufs [][]byte, endpoint Endpoint, offset int) error {
+	return bind.send(bufs, endpoint, offset, true)
+}
+
+// lx: sing-box-lx SPEC 026 — see VerbatimSender.
+func (bind *WinRingBind) SendVerbatim(bufs [][]byte, endpoint Endpoint, offset int) error {
+	return bind.send(bufs, endpoint, offset, false)
+}
+
+var _ VerbatimSender = (*WinRingBind)(nil)
+
+func (bind *WinRingBind) send(bufs [][]byte, endpoint Endpoint, offset int, stampReserved bool) error {
 	nend, ok := endpoint.(*WinRingEndpoint)
 	if !ok {
 		return ErrWrongEndpointType
@@ -542,7 +553,7 @@ func (bind *WinRingBind) Send(bufs [][]byte, endpoint Endpoint, offset int) erro
 	defer bind.mu.RUnlock()
 	for _, buf := range bufs {
 		buf = buf[offset:]
-		if len(buf) > 3 {
+		if stampReserved && len(buf) > 3 {
 			reserved, loaded := bind.reservedForEndpoint[*endpoint.(*WinRingEndpoint)]
 			if loaded {
 				copy(buf[1:4], reserved[:])

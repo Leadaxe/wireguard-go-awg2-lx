@@ -169,6 +169,22 @@ func (p *Peer) SetAllowedIPs(allowedIPs []netip.Prefix) {
 // buffers must be preceded by MessageEncapsulatingTransportSize number of
 // bytes.
 func (peer *Peer) SendBuffers(buffers [][]byte) error {
+	return peer.sendBuffers(buffers, false)
+}
+
+// lx: sing-box-lx SPEC 026 — bindSend sends through the bind; verbatim asks a
+// bind that stamps "reserved" bytes to leave these datagrams as they are.
+// Callers hold device.net.
+func (device *Device) bindSend(buffers [][]byte, endpoint conn.Endpoint, verbatim bool) error {
+	if verbatim {
+		if sender, isVerbatim := device.net.bind.(conn.VerbatimSender); isVerbatim {
+			return sender.SendVerbatim(buffers, endpoint, MessageEncapsulatingTransportSize)
+		}
+	}
+	return device.net.bind.Send(buffers, endpoint, MessageEncapsulatingTransportSize)
+}
+
+func (peer *Peer) sendBuffers(buffers [][]byte, verbatim bool) error {
 	peer.device.net.RLock()
 	defer peer.device.net.RUnlock()
 
@@ -189,7 +205,7 @@ func (peer *Peer) SendBuffers(buffers [][]byte) error {
 	}
 	peer.endpoint.Unlock()
 
-	err := peer.device.net.bind.Send(buffers, endpoint, MessageEncapsulatingTransportSize)
+	err := peer.device.bindSend(buffers, endpoint, verbatim)
 	if err == nil {
 		var totalLen uint64
 		for _, b := range buffers {
@@ -460,7 +476,7 @@ func (peer *Peer) resolveEndpoints() []conn.Endpoint {
 
 // sendHandshakeBuffers sends buffers to the peer's current endpoint and every
 // candidate. It succeeds when at least one endpoint accepted the send.
-func (peer *Peer) sendHandshakeBuffers(buffers [][]byte, candidates []conn.Endpoint) error {
+func (peer *Peer) sendHandshakeBuffers(buffers [][]byte, candidates []conn.Endpoint, verbatim bool) error {
 	peer.device.net.RLock()
 	defer peer.device.net.RUnlock()
 
@@ -501,7 +517,7 @@ func (peer *Peer) sendHandshakeBuffers(buffers [][]byte, candidates []conn.Endpo
 	var firstErr error
 	sent := false
 	for _, endpoint := range endpoints {
-		err := peer.device.net.bind.Send(buffers, endpoint, MessageEncapsulatingTransportSize)
+		err := peer.device.bindSend(buffers, endpoint, verbatim)
 		if err == nil {
 			sent = true
 			peer.txBytes.Add(totalLen)
