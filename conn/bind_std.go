@@ -580,8 +580,19 @@ func (s *StdNetBind) Send(bufs [][]byte, endpoint Endpoint, offset int) error {
 }
 
 func (s *StdNetBind) SendTo(flow int, bufs [][]byte, endpoint Endpoint, offset int) error {
+	return s.sendStamped(flow, bufs, endpoint, offset, true)
+}
+
+// lx: sing-box-lx SPEC 026 — see VerbatimSender.
+func (s *StdNetBind) SendVerbatim(bufs [][]byte, endpoint Endpoint, offset int) error {
+	return s.sendStamped(0, bufs, endpoint, offset, false)
+}
+
+var _ VerbatimSender = (*StdNetBind)(nil)
+
+func (s *StdNetBind) sendStamped(flow int, bufs [][]byte, endpoint Endpoint, offset int, stampReserved bool) error {
 	for len(bufs) > IdealBatchSize {
-		err := s.SendTo(flow, bufs[:IdealBatchSize], endpoint, offset)
+		err := s.sendStamped(flow, bufs[:IdealBatchSize], endpoint, offset, stampReserved)
 		if err != nil {
 			return err
 		}
@@ -632,7 +643,7 @@ func (s *StdNetBind) SendTo(flow int, bufs [][]byte, endpoint Endpoint, offset i
 	s.reservedAccess.RLock()
 	reserved, reservedLoaded := s.reservedForEndpoint[netip.AddrPortFrom(standardEndpoint.Addr().Unmap(), standardEndpoint.Port())]
 	s.reservedAccess.RUnlock()
-	if reservedLoaded {
+	if reservedLoaded && stampReserved {
 		for _, buf := range bufs {
 			if len(buf) > offset+3 {
 				copy(buf[offset+1:offset+4], reserved[:])

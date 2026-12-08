@@ -27,14 +27,20 @@ import (
 //
 // The first failed send ends the burst, as it did when the burst was one send.
 //
+// Every datagram but the last is the burst: decoys and junk, which are not
+// WireGuard messages and go out verbatim, without the "reserved" bytes a bind
+// stamps for Cloudflare WARP (sing-box-lx SPEC 026). The last one is the
+// initiation.
+//
 // lx: SPEC 101
 func (peer *Peer) sendHandshakeDatagrams(buffers [][]byte, candidates []conn.Endpoint) error {
 	for i := range buffers {
 		var err error
+		verbatim := i < len(buffers)-1
 		if len(candidates) > 0 {
-			err = peer.sendHandshakeBuffers(buffers[i:i+1], candidates)
+			err = peer.sendHandshakeBuffers(buffers[i:i+1], candidates, verbatim)
 		} else {
-			err = peer.SendBuffers(buffers[i : i+1])
+			err = peer.sendBuffers(buffers[i:i+1], verbatim)
 		}
 		err = unwrapGSODisabled(peer.device.log, err)
 		if err != nil {
