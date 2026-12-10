@@ -185,9 +185,15 @@ func (peer *Peer) SendPriorityMessage() {
 }
 
 func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
-	if !isRetry {
-		peer.timers.handshakeAttempts.Store(0)
-		peer.timers.maxHandshakeAttempts.Store(peer.device.maxHandshakeAttempts()) // lx
+	// lx: a handshake cycle is already in progress (the retransmit timer is
+	// armed until a response arrives or the cycle gives up): traffic demand
+	// leaves it to the retry timer. Upstream let demand send a fresh initiation
+	// as soon as RekeyTimeout passed, which always beat the jittered retry timer
+	// under steady traffic: the timer was pushed forward on every send, never
+	// expired, the attempt counter never grew, and the SPEC 041 early/give-up
+	// self-heal never fired on a dead 5-tuple.
+	if !isRetry && peer.timers.retransmitHandshake != nil && peer.timers.retransmitHandshake.IsPending() {
+		return nil
 	}
 
 	timeout := peer.device.rekeyMinTimeout() // lx
@@ -210,6 +216,18 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	peer.handshakeOnUserSend.Store(false)
 	peer.handshake.lastSentHandshake = time.Now()
 	peer.handshake.mutex.Unlock()
+
+	// lx: the attempt counter restarts only when a fresh (non-retry) initiation
+	// is actually sent. Upstream reset it before the rate limit above, so every
+	// packet staged while a handshake was pending zeroed it without sending
+	// anything: under steady traffic over a dead 5-tuple the retry cycle never
+	// reached earlyGiveUpMinAttempts (or the give-up), and the SPEC 041
+	// self-heal rebind never fired — the peer stayed dead for as long as the
+	// traffic lasted.
+	if !isRetry {
+		peer.timers.handshakeAttempts.Store(0)
+		peer.timers.maxHandshakeAttempts.Store(peer.device.maxHandshakeAttempts())
+	}
 
 	candidates := peer.resolveEndpoints()
 
