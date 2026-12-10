@@ -164,10 +164,22 @@ func (device *Device) selfHealRebind(trigger string, peers ...*Peer) bool {
 			// SendBuffers and left on the new socket: it stands, and a second
 			// one on its heels would only be dropped as a replay.
 			peer.handshake.mutex.Lock()
-			if peer.handshake.lastSentHandshake.Before(started) {
+			voided := peer.handshake.lastSentHandshake.Before(started)
+			if voided {
 				peer.handshake.lastSentHandshake = time.Now().Add(-(device.rekeyMinTimeout() + time.Second))
 			}
 			peer.handshake.mutex.Unlock()
+			if voided {
+				// The voided initiation armed the retransmit timer, and
+				// SendHandshakeInitiation(false) leaves a pending cycle to
+				// that timer (the demand guard in send.go), which would
+				// swallow this re-initiation (nudge: the cycle is pending
+				// while the wake-up lands). The cycle belonged to the closed
+				// socket: end it, the initiation below starts a new one and
+				// re-arms the timer. Not done for an initiation stamped after
+				// the rebind began: it stands, with its timer.
+				peer.timers.retransmitHandshake.Del()
+			}
 			peer.SendHandshakeInitiation(false)
 		}
 	}()
