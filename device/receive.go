@@ -753,6 +753,12 @@ func (device *Device) DeterminePacketTypeAndPadding(packet []byte, typeHash []by
 	size := len(packet)
 	randomTrailers := device.randomTrailers.Load()
 
+	// lx:begin hybrid-handshake
+	if msgSize, msgType, ok := device.plainHybridHandshake(packet, typeHash, randomTrailers); ok {
+		return msgSize, msgType, 0
+	}
+	// lx:end hybrid-handshake
+
 	padding = device.paddings.init.Load()
 	header = device.headers.init.Load()
 	expectedSize = int(padding) + MessageInitiationSize
@@ -801,3 +807,61 @@ func (device *Device) DeterminePacketTypeAndPadding(packet []byte, typeHash []by
 }
 
 // lx:end awg3
+
+// lx:begin hybrid-handshake
+//
+// plainHybridHandshake recognizes the post-quantum hybrid handshake messages
+// of the upstream (sagernet) device: an initiation of
+// MessageHybridInitiationSize and a response of MessageHybridResponseSize
+// bytes, whose type word may carry handshakeRetryMask on a retry. Tailscale
+// turns them on between peers of capability version 152 and newer. The
+// AmneziaWG order in DeterminePacketTypeAndPadding matches handshakes by the
+// classic sizes only, so without this every hybrid handshake was dropped as
+// "unknown type" and no session came up between two such peers.
+//
+// It answers only for plain WireGuard — zero init/response padding, the
+// standard init/response type words, no random trailers and no header
+// protection (typeHash all zeros): there the upstream device reads the type
+// word as is. Any AmneziaWG parameter keeps the reference order unchanged.
+func (device *Device) plainHybridHandshake(packet []byte, typeHash []byte, randomTrailers bool) (int, uint32, bool) {
+	var msgSize int
+	var msgType uint32
+	switch len(packet) {
+	case MessageHybridInitiationSize:
+		if device.paddings.init.Load() != 0 || device.headers.init.Load() != plainTypeRange(MessageInitiationType) {
+			return 0, 0, false
+		}
+		msgSize, msgType = MessageHybridInitiationSize, MessageInitiationType
+	case MessageHybridResponseSize:
+		if device.paddings.response.Load() != 0 || device.headers.response.Load() != plainTypeRange(MessageResponseType) {
+			return 0, 0, false
+		}
+		msgSize, msgType = MessageHybridResponseSize, MessageResponseType
+	default:
+		return 0, 0, false
+	}
+	if randomTrailers || !allZero(typeHash[:4]) {
+		return 0, 0, false
+	}
+	if typ, _ := parseTypeField(packet); typ != msgType {
+		return 0, 0, false
+	}
+	return msgSize, msgType, true
+}
+
+func plainTypeRange(messageType uint32) UintRange {
+	var r UintRange
+	r.FromUint32(messageType, messageType)
+	return r
+}
+
+func allZero(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// lx:end hybrid-handshake
