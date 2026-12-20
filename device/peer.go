@@ -132,6 +132,9 @@ type Peer struct {
 	// reorders. Note that the kernel hash is siphash keyed by an unexported
 	// random value. This can be overridden with TUNSETSTEERINGEBPF ioctl.
 	flowID uint32
+	// lx: sing-box-lx SPEC 195 — unix nanos of the last "not a refusal" log
+	// line for a 16-byte datagram from this peer's address.
+	warpRefusalLogged atomic.Int64
 }
 
 // NewPeer creates and publishes an unconfigured peer for pk.
