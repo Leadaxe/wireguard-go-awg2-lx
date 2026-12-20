@@ -153,6 +153,12 @@ func (device *Device) RoutineReceiveIncoming(
 		// handle each packet in the batch
 		for i, size := range sizes[:count] {
 			if size < MinMessageSize {
+				// lx: sing-box-lx SPEC 195 — WARP answers a roamed session it
+				// does not know with a 16-byte refusal; start a handshake at
+				// once instead of waiting 15 s for the timers.
+				if size == warpRefusalSize {
+					device.handleWarpRefusal(bufsArrs[i][:size], endpoints[i])
+				}
 				continue
 			}
 
