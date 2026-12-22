@@ -48,6 +48,7 @@ type gateBind struct {
 	opens     int
 	dropOpens int  // swallow sends while opens <= dropOpens
 	failOpen  bool // the next Open fails: a rebind that cannot reopen the socket
+	sends     int  // datagrams handed to Send, swallowed ones included
 }
 
 func (b *gateBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
@@ -67,6 +68,7 @@ func (b *gateBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 
 func (b *gateBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 	b.mu.Lock()
+	b.sends += len(bufs)
 	drop := b.opens <= b.dropOpens
 	b.mu.Unlock()
 	if drop {

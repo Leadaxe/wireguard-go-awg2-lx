@@ -80,6 +80,7 @@ type Peer struct {
 		persistentKeepalive     *Timer
 		handshakeAttempts       atomic.Uint32
 		maxHandshakeAttempts    atomic.Uint32 // lx: AWG 3.x max_handshake_attempts pick for this cycle
+		handshakeDemand         atomic.Bool   // lx: SPEC 041 — a packet asked for a handshake since the last retry
 		needAnotherKeepalive    atomic.Bool
 		sentLastMinuteHandshake atomic.Bool
 	}
