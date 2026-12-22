@@ -269,9 +269,7 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 			burst = append(burst, buf)
 		}
 	}
-	for _, junk := range peer.device.JunkPackets() {
-		burst = append(burst, junk[MessageEncapsulatingTransportSize:])
-	}
+	burst = append(burst, peer.device.JunkPackets()...)
 	if f := peer.device.handshakeBurst.Load(); f != nil {
 		burst = (*f)(burst)
 	}
