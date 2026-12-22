@@ -76,7 +76,9 @@ type afWinRingBind struct {
 // WinRingBind uses Windows registered I/O for fast ring buffered networking.
 type WinRingBind struct {
 	externalControl     control.Func
+	reservedAccess      sync.RWMutex // lx: SPEC 026 — guards reservedForEndpoint
 	reservedForEndpoint map[WinRingEndpoint][3]uint8
+	reservedSet         atomic.Bool // lx: SPEC 026 — see hasReserved
 
 	v4, v6 afWinRingBind
 	mu     sync.RWMutex
@@ -554,7 +556,9 @@ func (bind *WinRingBind) send(bufs [][]byte, endpoint Endpoint, offset int, stam
 	for _, buf := range bufs {
 		buf = buf[offset:]
 		if stampReserved && len(buf) > 3 {
+			bind.reservedAccess.RLock() // lx: SPEC 026
 			reserved, loaded := bind.reservedForEndpoint[*endpoint.(*WinRingEndpoint)]
+			bind.reservedAccess.RUnlock() // lx: SPEC 026
 			if loaded {
 				copy(buf[1:4], reserved[:])
 			}
@@ -584,19 +588,17 @@ func (bind *WinRingBind) SetReservedForEndpoint(destination netip.AddrPort, rese
 	if err != nil {
 		panic(E.Cause(err, "parse destination as WinRingEndpoint"))
 	}
+	bind.reservedAccess.Lock() // lx: SPEC 026
 	bind.reservedForEndpoint[*endpoint.(*WinRingEndpoint)] = reserved
+	bind.reservedSet.Store(anyReserved(bind.reservedForEndpoint)) // lx: SPEC 026
+	bind.reservedAccess.Unlock()                                  // lx: SPEC 026
 }
 
 // lx: hasReserved reports whether any Cloudflare "reserved" value is set. See
 // the StdNetBind.hasReserved comment — the unconditional receive clear would
 // corrupt an AmneziaWG magic header sitting in bytes 1-3 (small padding).
 func (bind *WinRingBind) hasReserved() bool {
-	for _, reserved := range bind.reservedForEndpoint {
-		if reserved != [3]uint8{} {
-			return true
-		}
-	}
-	return false
+	return bind.reservedSet.Load()
 }
 
 func (s *StdNetBind) BindSocketToInterface4(interfaceIndex uint32, blackhole bool) error {

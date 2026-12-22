@@ -44,6 +44,7 @@ type StdNetBind struct {
 	onWrite             func(size int)
 	reservedAccess      sync.RWMutex
 	reservedForEndpoint map[netip.AddrPort][3]uint8
+	reservedSet         atomic.Bool // lx: SPEC 026 — see hasReserved
 
 	mu            sync.Mutex // protects all fields except as specified
 	ipv4          *net.UDPConn
@@ -609,6 +610,7 @@ retry:
 func (s *StdNetBind) SetReservedForEndpoint(destination netip.AddrPort, reserved [3]byte) {
 	s.reservedAccess.Lock()
 	s.reservedForEndpoint[destination] = reserved
+	s.reservedSet.Store(anyReserved(s.reservedForEndpoint)) // lx: SPEC 026
 	s.reservedAccess.Unlock()
 }
 
@@ -617,8 +619,18 @@ func (s *StdNetBind) SetReservedForEndpoint(destination netip.AddrPort, reserved
 // otherwise an AmneziaWG magic header that lands in bytes 1-3 (small s1/s2/s4
 // padding) would be corrupted and the packet dropped. The send path already
 // gates its stamp on a per-endpoint `loaded` check, so no change is needed there.
+//
+// It is asked per received packet, while the endpoint resolver of a domain peer
+// writes the map on every handshake, so it reads a flag kept by the writer and
+// never the map: iterating it here without the lock is a fatal runtime error.
 func (s *StdNetBind) hasReserved() bool {
-	for _, reserved := range s.reservedForEndpoint {
+	return s.reservedSet.Load()
+}
+
+// lx: anyReserved reports whether any endpoint has a non-zero reserved value.
+// The caller holds the lock of the map.
+func anyReserved[K comparable](reservedForEndpoint map[K][3]uint8) bool {
+	for _, reserved := range reservedForEndpoint {
 		if reserved != [3]uint8{} {
 			return true
 		}
