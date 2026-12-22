@@ -3,17 +3,22 @@
  * lx: SPEC 041 — passive self-heal for a dead per-flow path (an expired NAT
  * mapping or a poisoned DPI flow entry that pins every retry to the same dead
  * 5-tuple until a manual reconnect). One mechanism — reopen the bind (fresh
- * ephemeral port when allowed) and immediately re-initiate — with three
- * triggers sharing one debounce window:
+ * ephemeral port when allowed) and re-initiate — with three triggers sharing
+ * one debounce window:
  *
  *   giveup — the handshake retry cycle exhausted (~90s of unanswered
- *            initiations under traffic demand); safety net, covers every path;
+ *            initiations under traffic demand); safety net, covers every path.
+ *            Re-initiates only while traffic still asks for the tunnel;
+ *            otherwise the next packet starts the cycle on the new socket;
  *   early  — >=3 unanswered initiations against a provably dead session
  *            (see sessionProvablyDead): no point waiting out the rest of the
  *            cycle, rebind at ~15s instead of ~90s;
  *   nudge  — the consumer reports "device woke up" via
  *            Device.RebindIfSessionStale (wired through sing-box libbox);
  *            heals without waiting for traffic demand at all.
+ *
+ * No trigger restarts the cycle by itself: after the give-up a peer without
+ * traffic is silent, as in upstream.
  *
  * Zero cost while healthy: no timers, no goroutines — triggers 1-2 live in
  * the existing retry cycle, trigger 3 is paid by the caller. The state lives
@@ -32,6 +37,10 @@ import "time"
 // waiting out the full RekeyAttemptTime cycle: ~15s at RekeyTimeout=5s.
 const earlyGiveUpMinAttempts = 3
 
+// triggerGiveUpIdle is the give-up of a cycle no traffic waits for any more:
+// the socket is reopened, the initiation is left to the next packet.
+const triggerGiveUpIdle = "giveup, no traffic"
+
 // SetGiveUpRebind configures the self-heal (see the giveUpRebind field
 // comment in device.go). freshPort must be false when the user pinned an
 // explicit listen_port: the pinned port is preserved, at the cost of the
@@ -43,9 +52,16 @@ func (device *Device) SetGiveUpRebind(enabled, freshPort bool) {
 
 // handleHandshakeGiveUp is invoked from the give-up branch of
 // expiredRetransmitHandshake: ~90s of initiations went unanswered, so the
-// current socket's 5-tuple is proven dead.
+// current socket's 5-tuple is proven dead. Without traffic since the last retry
+// the socket is only reopened: re-initiating here would start a cycle that ends
+// in the next give-up, so a peer with a dead server would send initiations and
+// reopen the socket forever.
 func (device *Device) handleHandshakeGiveUp(peer *Peer) {
-	device.selfHealRebind("giveup", peer)
+	if peer.timers.handshakeDemand.Swap(false) {
+		device.selfHealRebind("giveup", peer)
+	} else {
+		device.selfHealRebind(triggerGiveUpIdle, peer)
+	}
 }
 
 // maybeEarlyGiveUpRebind is invoked from the RETRY branch of
@@ -154,6 +170,12 @@ func (device *Device) selfHealRebind(trigger string, peers ...*Peer) bool {
 		}
 		device.log.Verbosef("%v - Rebound socket for self-heal (trigger=%s, fresh port=%v)", peers[0], trigger, fresh)
 		for _, peer := range peers {
+			if trigger == triggerGiveUpIdle && !peer.timers.retransmitHandshake.IsPending() {
+				// No packet has asked for the tunnel since the give-up. If one
+				// has, its initiation may have left on the closed socket and is
+				// repeated below like any other.
+				continue
+			}
 			// An initiation sent shortly before the rebind left on the socket
 			// that was just closed, so its answer can never arrive; without
 			// this the rekeyMinTimeout rate limit would swallow the immediate
@@ -180,7 +202,10 @@ func (device *Device) selfHealRebind(trigger string, peers ...*Peer) bool {
 				// the rebind began: it stands, with its timer.
 				peer.timers.retransmitHandshake.Del()
 			}
-			peer.SendHandshakeInitiation(false)
+			// The early trigger stands in for a retry of the running cycle: it
+			// must not restart the attempt count, or the cycle never reaches
+			// the give-up.
+			peer.SendHandshakeInitiation(trigger == "early")
 		}
 	}()
 	return true

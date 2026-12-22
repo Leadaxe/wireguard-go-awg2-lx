@@ -204,6 +204,7 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	// expired, the attempt counter never grew, and the SPEC 041 early/give-up
 	// self-heal never fired on a dead 5-tuple.
 	if !isRetry && peer.timers.retransmitHandshake != nil && peer.timers.retransmitHandshake.IsPending() {
+		peer.timers.handshakeDemand.Store(true) // lx: SPEC 041 — read at the give-up
 		return nil
 	}
 

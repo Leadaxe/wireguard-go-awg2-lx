@@ -117,9 +117,10 @@ func expiredRetransmitHandshake(peer *Peer) {
 		peer.noteSessionHandshakeStopped()
 
 		/* lx: SPEC 041 — the exhausted cycle just proved the current socket's
-		 * 5-tuple dead (90s of initiations, zero replies). Rebind once and
-		 * re-initiate, so a stale NAT mapping / poisoned DPI flow entry cannot
-		 * pin this peer to a dead socket until a manual reconnect. Runs after
+		 * 5-tuple dead (90s of initiations, zero replies). Rebind once, so a
+		 * stale NAT mapping / poisoned DPI flow entry cannot pin this peer to a
+		 * dead socket until a manual reconnect; re-initiate only under traffic
+		 * demand. Runs after
 		 * the session-state notification so a consumer sees "handshake stopped"
 		 * before the socket is recreated. */
 		peer.device.handleHandshakeGiveUp(peer)
@@ -133,6 +134,7 @@ func expiredRetransmitHandshake(peer *Peer) {
 		 * full cycle. Rebind now (debounced with the give-up trigger below).
 		 * A scheduled rebind sends this retry's initiation itself, on the new
 		 * socket; sending one here as well would race it. */
+		peer.timers.handshakeDemand.Store(false)
 		rebinding := peer.device.maybeEarlyGiveUpRebind(peer)
 
 		/* We clear the endpoint address src address, in case this is the cause of trouble. */
