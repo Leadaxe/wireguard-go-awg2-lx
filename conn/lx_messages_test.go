@@ -23,7 +23,8 @@ func messagePristine(m *ipv6.Message) bool {
 }
 
 // trackMessageSets makes the bind remember every message set it creates, so
-// that a test can look at them after they went back to the pool.
+// that a test can look at them after they went back to the pool. It writes to
+// the pool, so call it before anything receives or sends on the bind.
 func trackMessageSets(bind *StdNetBind) func() []*[]ipv6.Message {
 	var (
 		access sync.Mutex

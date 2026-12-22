@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/ipv6"
 	"golang.org/x/sys/unix"
 )
 
@@ -32,6 +33,9 @@ type connectedFixture struct {
 	received chan []byte
 	failed   chan error
 	stopped  chan struct{}
+	// sets returns the message sets the bind created. Tracking replaces the
+	// pool's New, so it is set up before open starts the reader.
+	sets func() []*[]ipv6.Message
 }
 
 // stop closes the bind and waits for the reader, so that no message set is
@@ -53,7 +57,7 @@ func newConnectedFixture(t *testing.T, connect bool) *connectedFixture {
 	if connect {
 		bind.SetConnectedSocket()
 	}
-	f := &connectedFixture{t: t, bind: bind}
+	f := &connectedFixture{t: t, bind: bind, sets: trackMessageSets(bind)}
 	f.open()
 	t.Cleanup(func() { bind.Close() })
 	return f
@@ -239,7 +243,6 @@ func TestConnectedSocketOffByDefault(t *testing.T) {
 
 func TestConnectedSocketSend(t *testing.T) {
 	f := newConnectedFixture(t, true)
-	sets := trackMessageSets(f.bind)
 	sink := loopbackSink(t)
 
 	single := bytes.Repeat([]byte{1}, 500)
@@ -256,7 +259,7 @@ func TestConnectedSocketSend(t *testing.T) {
 	requireArrives(t, sink, burst...)
 	f.requireConnected(sink)
 	f.stop()
-	requireSetsPristine(t, sets())
+	requireSetsPristine(t, f.sets())
 }
 
 // The peer's replies are delivered with its address; a datagram from anyone
