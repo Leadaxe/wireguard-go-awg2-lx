@@ -972,7 +972,8 @@ func (peer *Peer) ReceivedWithKeypair(receivedKeypair *Keypair) bool {
 // lx:begin awg3 (AmneziaWG — ported from amneziawg-go v3 device/noise-protocol.go)
 
 // JunkPackets builds the Jc random datagrams of Jmin..Jmax bytes (inclusive)
-// that precede every handshake initiation. A swapped jmin/jmax pair is
+// that precede every handshake initiation, as bare payloads: the caller adds
+// the transport headroom to the whole burst. A swapped jmin/jmax pair is
 // tolerated by swapping back (SPEC 008): uapi validates the two individually,
 // and the unsigned subtraction would otherwise wrap into a multi-gigabyte
 // allocation.
@@ -989,8 +990,8 @@ func (device *Device) JunkPackets() [][]byte {
 
 	bufs := make([][]byte, 0, count)
 	for range count {
-		buf := make([]byte, MessageEncapsulatingTransportSize+minSize+fastrandn(maxSize-minSize+1))
-		rand.Read(buf[MessageEncapsulatingTransportSize:])
+		buf := make([]byte, minSize+fastrandn(maxSize-minSize+1))
+		rand.Read(buf)
 		bufs = append(bufs, buf)
 	}
 	return bufs
