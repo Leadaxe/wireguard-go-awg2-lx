@@ -135,6 +135,8 @@ type Peer struct {
 	// lx: sing-box-lx SPEC 195 — unix nanos of the last "not a refusal" log
 	// line for a 16-byte datagram from this peer's address.
 	warpRefusalLogged atomic.Int64
+	// lx: sing-box-lx SPEC 195 — a handshake started by a refusal is being sent.
+	warpRefusalSending atomic.Bool
 }
 
 // NewPeer creates and publishes an unconfigured peer for pk.

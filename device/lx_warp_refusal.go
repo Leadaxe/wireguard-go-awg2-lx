@@ -105,6 +105,23 @@ func (peer *Peer) handleWarpRefusal(packet []byte) {
 		return
 	}
 
+	// The initiation leaves from its own goroutine: this one is waited for by
+	// closeBindLocked under the net lock, which the send path needs too. One at
+	// a time per peer, so a stream of refusals does not pile goroutines up.
+	if !peer.warpRefusalSending.CompareAndSwap(false, true) {
+		return
+	}
+	refusal := [warpRefusalSize]byte(packet) // the receive loop reuses its buffer
+	go func() {
+		defer peer.warpRefusalSending.Store(false)
+		peer.startHandshakeOnRefusal(refusal, keypair.remoteIndex)
+	}()
+}
+
+func (peer *Peer) startHandshakeOnRefusal(refusal [warpRefusalSize]byte, remoteIndex uint32) {
+	if !peer.timersActive() {
+		return // stopped or closed meanwhile
+	}
 	peer.handshake.mutex.RLock()
 	before := peer.handshake.lastSentHandshake
 	peer.handshake.mutex.RUnlock()
@@ -118,8 +135,8 @@ func (peer *Peer) handleWarpRefusal(packet []byte) {
 		return // rate-limited or a handshake already in flight
 	}
 	var ours [4]byte
-	binary.LittleEndian.PutUint32(ours[:], keypair.remoteIndex)
-	peer.device.log.Verbosef("%v - WARP refused session %x (refusal %x), handshake started", peer, ours[:], packet)
+	binary.LittleEndian.PutUint32(ours[:], remoteIndex)
+	peer.device.log.Verbosef("%v - WARP refused session %x (refusal %x), handshake started", peer, ours[:], refusal[:])
 }
 
 // logWarpRefusalIgnored logs a 16-byte datagram from the peer's address that is
