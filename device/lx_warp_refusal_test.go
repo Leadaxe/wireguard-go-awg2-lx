@@ -251,10 +251,14 @@ func newRefusalPair(t *testing.T) *refusalPair {
 }
 
 // injectFrom hands a datagram to A's receive loop and returns once the loop
-// has processed it (the next, 1-byte datagram is taken only after that).
+// has processed it (the next, 1-byte datagram is taken only after that) and the
+// handshake it may have started is sent.
 func (p *refusalPair) injectFrom(from conn.Endpoint, packet []byte) {
 	p.bindA.inject <- refusalDatagram{packet: packet, from: from}
 	p.bindA.inject <- refusalDatagram{packet: []byte{0}, from: from}
+	for p.peer.warpRefusalSending.Load() {
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func (p *refusalPair) inject(packet []byte) { p.injectFrom(chanEndpoint(2), packet) }
@@ -440,4 +444,89 @@ func TestWarpRefusalLog(t *testing.T) {
 	if n := p.log.count("Ignoring 16-byte datagram " + hex.EncodeToString(other)); n != 1 {
 		t.Fatalf("a 16-byte datagram with another first byte was logged %d times, want 1", n)
 	}
+}
+
+// TestWarpRefusalDuringBindUpdate: the initiation a refusal starts is held in
+// the endpoint resolver (a peer with a domain address, slow DNS after a network
+// change) while the socket is reopened. The reopening waits for the receive
+// loop under the net lock and the send path needs that lock, so an initiation
+// sent from the receive loop itself hangs both for good.
+func TestWarpRefusalDuringBindUpdate(t *testing.T) {
+	p := newRefusalPair(t)
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	p.devA.SetEndpointResolverFunc(func(NoisePublicKey) ([]conn.Endpoint, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return nil, nil
+	})
+	p.allowHandshake()
+	base := p.bindA.initiationCount()
+	p.bindA.inject <- refusalDatagram{packet: p.refusal(0, 0), from: chanEndpoint(2)}
+	<-entered
+
+	updated := make(chan error, 1)
+	go func() { updated <- p.devA.BindUpdate() }()
+	time.Sleep(100 * time.Millisecond) // BindUpdate holds the net lock, or is done
+	close(release)
+	select {
+	case err := <-updated:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		// The device is locked for good and Close would hang as well.
+		panic("BindUpdate hangs: the refusal's initiation is sent from the receive loop")
+	}
+	for deadline := time.Now().Add(5 * time.Second); p.bindA.initiationCount() == base; {
+		if time.Now().After(deadline) {
+			t.Fatal("the refusal started no handshake")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestWarpRefusalRacesBindUpdate: refusals keep arriving while the socket is
+// reopened over and over; every reopening returns.
+func TestWarpRefusalRacesBindUpdate(t *testing.T) {
+	p := newRefusalPair(t)
+	p.bindA.setDrop(true)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			p.peer.timers.retransmitHandshake.Del()
+			p.allowHandshake()
+			select {
+			case p.bindA.inject <- refusalDatagram{packet: p.refusal(0, 0), from: chanEndpoint(2)}:
+			case <-stop:
+				return
+			}
+		}
+	}()
+	done := make(chan error, 1)
+	go func() {
+		for range 300 {
+			if err := p.devA.BindUpdate(); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		panic("BindUpdate hangs under a stream of refusals")
+	}
+	close(stop)
+	wg.Wait()
 }
