@@ -25,6 +25,7 @@ func parseObfLen(val string) (int, error) {
 
 var obfBuilders = map[string]obfBuilder{
 	"b":  newBytesObf,
+	"c":  newCounterObf, // lx: sing-box-lx SPEC 209
 	"t":  newTimestampObf,
 	"r":  newRandObf,
 	"rc": newRandCharObf,
