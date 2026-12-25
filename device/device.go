@@ -395,15 +395,7 @@ func NewDevice(ctx context.Context, tunDevice tun.Device, bind conn.Bind, logger
 	device.rate.limiter.Init()
 	device.indexTable.Init()
 
-	var header UintRange
-	header.FromUint32(MessageInitiationType, MessageInitiationType)
-	device.headers.init.Store(header)
-	header.FromUint32(MessageResponseType, MessageResponseType)
-	device.headers.response.Store(header)
-	header.FromUint32(MessageCookieReplyType, MessageCookieReplyType)
-	device.headers.cookie.Store(header)
-	header.FromUint32(MessageTransportType, MessageTransportType)
-	device.headers.transport.Store(header)
+	device.setDefaultHeaders() // lx: shared with CheckObfuscation (sing-box-lx SPEC 207)
 
 	device.PopulatePools()
 

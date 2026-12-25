@@ -837,7 +837,7 @@ func (d *ipcSetDevice) mergeWithDevice(device *Device) error {
 	for i := 0; i < len(headers); i++ {
 		for j := i + 1; j < len(headers); j++ {
 			if headers[i].Overlap(headers[j]) {
-				return errors.New("headers must not overlap")
+				return fmt.Errorf("headers must not overlap: h%d and h%d", i+1, j+1)
 			}
 		}
 	}
